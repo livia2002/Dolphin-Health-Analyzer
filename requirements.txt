@@ -1,0 +1,7 @@
+joblib
+reflex==0.8.24.post1
+openpyxl
+pdfplumber
+scikit-learn
+pandas
+numpy
