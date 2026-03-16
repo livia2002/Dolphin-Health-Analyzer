@@ -5,3 +5,4 @@ pdfplumber
 scikit-learn
 pandas
 numpy
+python-calamine
