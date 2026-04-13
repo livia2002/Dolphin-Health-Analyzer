@@ -66,7 +66,18 @@ def prepare_breath_data(df: pd.DataFrame) -> pd.DataFrame:
         "Tpif",
         "Tpef",
     ]
-    for resp_id, breath_data in df_valid.groupby("Respiracion_ID"):
+    # Agrupar por (Espirometria_ID, Respiracion_ID) para que sea globalmente único
+    # cuando Respiracion_ID se repite entre animales distintos (1-7 por fichero)
+    group_keys = (
+        ["Espirometria_ID", "Respiracion_ID"]
+        if "Espirometria_ID" in df_valid.columns
+        else ["Respiracion_ID"]
+    )
+    for group_key, breath_data in df_valid.groupby(group_keys):
+        if isinstance(group_key, tuple):
+            resp_id = group_key[1]
+        else:
+            resp_id = group_key
         features = {
             "Respiracion_ID": resp_id,
             "Animal": breath_data["Animal"].iloc[0],
