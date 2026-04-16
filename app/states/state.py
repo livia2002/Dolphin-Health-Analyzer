@@ -3,8 +3,10 @@ import pandas as pd
 import numpy as np
 import logging
 import joblib
+import base64
 from io import BytesIO
 import os
+from detect_breaths import process_file, build_fahlman_sheet, build_summary
 
 _MODEL = None
 _LABEL_ENCODER = None
@@ -260,12 +262,80 @@ def run_predictions(breath_df: pd.DataFrame):
 
 class AppState(rx.State):
     csv_filename: str = ""
+    uploaded_file_type: str = ""
     is_processing: bool = False
     processing_progress: int = 0
     processing_status: str = ""
     is_model_loaded: bool = False
     animal_results: list[dict[str, str]] = []
     breath_results: list[dict[str, str]] = []
+    unprocessed_report_b64: str = ""
+    unprocessed_report_filename: str = ""
+
+    def _detect_file_type(
+        self, sheets: dict[str, pd.DataFrame]
+    ) -> tuple[str, pd.DataFrame, str]:
+        """Detect workbook type and return selected dataframe."""
+        processed_req = {"Respiracion_ID", "Animal", "Volume", "flow", "Time"}
+        raw_req = {"File", "Animal", "Volume", "flow", "Time"}
+
+        first_sheet_name = ""
+        first_sheet_df = pd.DataFrame()
+        for sheet_name, sheet_df in sheets.items():
+            if sheet_df is not None and not sheet_df.empty:
+                first_sheet_name = sheet_name
+                first_sheet_df = sheet_df.copy()
+                break
+
+        if first_sheet_df.empty:
+            return ("Unknown", pd.DataFrame(), "")
+
+        for sheet_name, sheet_df in sheets.items():
+            if processed_req.issubset(set(sheet_df.columns)):
+                return ("Processed", sheet_df.copy(), sheet_name)
+
+        for sheet_name, sheet_df in sheets.items():
+            if raw_req.issubset(set(sheet_df.columns)):
+                return ("Unprocessed", sheet_df.copy(), sheet_name)
+
+        return ("Unknown", first_sheet_df, first_sheet_name)
+
+    def _generate_unprocessed_outputs(
+        self, df_raw: pd.DataFrame
+    ) -> tuple[pd.DataFrame, bytes]:
+        """Run breath detection pipeline and return Fahlman sheet + report bytes."""
+        if "File" not in df_raw.columns:
+            raise ValueError("Missing 'File' column required for raw processing.")
+        if df_raw["File"].nunique() == 0:
+            raise ValueError("No valid files found in raw input.")
+
+        groups: list[pd.DataFrame] = []
+        for fname in df_raw["File"].dropna().unique():
+            sub = df_raw[df_raw["File"] == fname].copy()
+            groups.append(process_file(sub))
+
+        df_out = pd.concat(groups, ignore_index=True)
+        df_out["breath_id"] = df_out["breath_id"].astype("Int64")
+        df_out["time2"] = df_out["time2"].round(4)
+        df_only = df_out[df_out["breath_id"].notna()].reset_index(drop=True)
+        if df_only.empty:
+            raise ValueError("No breaths were detected in the raw file.")
+
+        df_fahlman = build_fahlman_sheet(df_only)
+        df_summary = build_summary(df_only)
+        if df_fahlman.empty:
+            raise ValueError("Metricas_Fahlman sheet is empty after processing.")
+
+        report_buffer = BytesIO()
+        with pd.ExcelWriter(report_buffer, engine="openpyxl") as writer:
+            df_out.to_excel(writer, sheet_name="Complete Data", index=False)
+            df_only.to_excel(writer, sheet_name="Breaths only", index=False)
+            df_fahlman.to_excel(writer, sheet_name="Fahlman Metrics", index=False)
+            df_summary.to_excel(
+                writer, sheet_name="Summary_per_breath", index=False
+            )
+        report_buffer.seek(0)
+        return (df_fahlman, report_buffer.getvalue())
 
     @rx.event
     async def check_model_status(self):
@@ -361,6 +431,9 @@ class AppState(rx.State):
             yield rx.toast.error("No file selected.")
             return
         self.is_processing = True
+        self.uploaded_file_type = ""
+        self.unprocessed_report_b64 = ""
+        self.unprocessed_report_filename = ""
         self.processing_progress = 5
         self.processing_status = "Initializing..."
         yield
@@ -370,19 +443,60 @@ class AppState(rx.State):
                 self.processing_progress = 20
                 yield
                 upload_data = await file.read()
-                df = pd.read_excel(BytesIO(upload_data), engine='calamine')
-                df = df.rename(
-                    columns={"Body mass": "Body_mass", "Body Mass": "Body_mass"}
-                )
-                req_cols = ["Respiracion_ID", "Animal", "Volume", "flow", "Time"]
-                missing = [c for c in req_cols if c not in df.columns]
-                if missing:
+                workbook = pd.read_excel(BytesIO(upload_data), sheet_name=None)
+                file_type, df, source_sheet = self._detect_file_type(workbook)
+                self.uploaded_file_type = file_type
+                if file_type == "Unknown":
                     yield rx.toast.error(
-                        f"Missing required columns: {', '.join(missing)}"
+                        "Could not detect file type. Expected processed columns "
+                        "('Respiracion_ID', 'Animal', 'Volume', 'flow', 'Time') "
+                        "or raw columns ('File', 'Animal', 'Volume', 'flow', 'Time')."
                     )
                     continue
+
                 self.csv_filename = file.name
-                self.processing_status = "Extracting pulmonary features..."
+                self.processing_status = (
+                    f"Detected {file_type} format (sheet: {source_sheet})..."
+                )
+                self.processing_progress = 35
+                yield
+
+                if file_type == "Unprocessed":
+                    self.processing_status = (
+                        "Running breath detection and building explanatory workbook..."
+                    )
+                    self.processing_progress = 50
+                    yield
+                    try:
+                        df, report_bytes = self._generate_unprocessed_outputs(df)
+                    except Exception as e:
+                        logging.exception(f"Raw processing error: {e}")
+                        yield rx.toast.error(f"Raw processing error in {file.name}: {e}")
+                        continue
+
+                    self.unprocessed_report_b64 = base64.b64encode(report_bytes).decode(
+                        "utf-8"
+                    )
+                    export_name = file.name.removesuffix(".xlsx").removesuffix(".xls")
+                    self.unprocessed_report_filename = (
+                        f"{export_name}_breath_extraction_report.xlsx"
+                    )
+                    self.processing_status = (
+                        "Extracting pulmonary features from Metricas_Fahlman..."
+                    )
+                else:
+                    df = df.rename(
+                        columns={"Body mass": "Body_mass", "Body Mass": "Body_mass"}
+                    )
+                    req_cols = ["Respiracion_ID", "Animal", "Volume", "flow", "Time"]
+                    missing = [c for c in req_cols if c not in df.columns]
+                    if missing:
+                        yield rx.toast.error(
+                            f"Missing required columns: {', '.join(missing)}"
+                        )
+                        continue
+                    self.processing_status = "Extracting pulmonary features..."
+
                 self.processing_progress = 50
                 yield
                 try:
@@ -404,9 +518,10 @@ class AppState(rx.State):
                 self.breath_results = breath_res
                 self.processing_status = "Complete!"
                 self.processing_progress = 100
-                yield rx.toast.success(
-                    f"Processed {len(anim_res)} dolphins from {file.name}"
-                )
+                success_message = f"Processed {len(anim_res)} dolphins from {file.name}"
+                if file_type == "Unprocessed":
+                    success_message += " (raw pipeline + Metricas_Fahlman inference)"
+                yield rx.toast.success(success_message)
         except Exception as e:
             logging.exception(f"Error handling CSV upload: {e}")
             yield rx.toast.error("Error reading CSV file.")
@@ -433,3 +548,24 @@ class AppState(rx.State):
         except Exception as e:
             logging.exception(f"Export error: {e}")
             return rx.toast.error("An error occurred while generating the Excel file.")
+
+    @rx.var
+    def show_unprocessed_download(self) -> bool:
+        return bool(
+            self.uploaded_file_type == "Unprocessed" and self.unprocessed_report_b64
+        )
+
+    @rx.event
+    def download_unprocessed_report(self):
+        if not self.unprocessed_report_b64:
+            return rx.toast.error("No explanatory workbook available.")
+        try:
+            report_bytes = base64.b64decode(self.unprocessed_report_b64.encode("utf-8"))
+            return rx.download(
+                data=report_bytes,
+                filename=self.unprocessed_report_filename
+                or "raw_breath_extraction_report.xlsx",
+            )
+        except Exception as e:
+            logging.exception(f"Unprocessed report export error: {e}")
+            return rx.toast.error("An error occurred while downloading raw report.")
