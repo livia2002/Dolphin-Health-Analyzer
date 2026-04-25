@@ -129,6 +129,10 @@ def process_file(sub: pd.DataFrame) -> pd.DataFrame:
     """Añade breath_id y time2 a un subgrupo de un único fichero."""
     sub = sub.copy().reset_index(drop=True)
 
+    # Drop embedded header rows (files concatenated with repeated column headers)
+    numeric_mask = pd.to_numeric(sub['Time'], errors='coerce').notna()
+    sub = sub[numeric_mask].reset_index(drop=True)
+
     # Tiempo en segundos — auto-detectar unidad:
     # si el paso típico es < 1 ya está en segundos; si es >= 1 está en ms
     time_raw = sub['Time'].values.astype(float)
