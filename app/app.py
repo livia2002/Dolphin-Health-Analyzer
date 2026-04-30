@@ -282,12 +282,25 @@ def index() -> rx.Component:
                             "Diagnostic Results",
                             class_name="text-lg font-bold text-slate-900",
                         ),
-                        rx.el.button(
-                            rx.icon("download", class_name="h-4 w-4"),
-                            "Export Excel Report",
-                            on_click=AppState.download_results,
-                            disabled=AppState.total_dolphins == 0,
-                            class_name="flex items-center gap-2 px-4 py-2 bg-slate-900 text-white rounded-lg text-sm font-semibold hover:bg-slate-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed",
+                        rx.el.div(
+                            rx.cond(
+                                AppState.show_unprocessed_download,
+                                rx.el.button(
+                                    rx.icon("file-down", class_name="h-4 w-4"),
+                                    "Download Breath Extraction Workbook",
+                                    on_click=AppState.download_unprocessed_report,
+                                    class_name="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 transition-colors",
+                                ),
+                                None,
+                            ),
+                            rx.el.button(
+                                rx.icon("download", class_name="h-4 w-4"),
+                                "Export Excel Report",
+                                on_click=AppState.download_results,
+                                disabled=AppState.total_dolphins == 0,
+                                class_name="flex items-center gap-2 px-4 py-2 bg-slate-900 text-white rounded-lg text-sm font-semibold hover:bg-slate-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed",
+                            ),
+                            class_name="flex items-center gap-3",
                         ),
                         class_name="flex justify-between items-center mb-6",
                     ),
