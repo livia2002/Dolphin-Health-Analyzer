@@ -8,3 +8,6 @@ __pycache__/
 *.db
 assets/external/
 trials/outputs/
+plan.md
+.cursor/
+trials/
