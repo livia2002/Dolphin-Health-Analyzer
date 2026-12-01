@@ -1,0 +1,1498 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Dolphin Health Analyzer API",
+    "description": "Clinical cetacean spirometry REST API supporting captive (in-water) and beached (stranding) respiratory analysis, Fahlman 2025 comparison, peak-preserving waveform decimation, and multi-sheet Excel export.",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/models/status": {
+      "get": {
+        "tags": [
+          "spirometry-analysis"
+        ],
+        "summary": "Verify captive and beached ML models and return validation metrics",
+        "operationId": "get_models_status_api_models_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/analyze": {
+      "post": {
+        "tags": [
+          "spirometry-analysis"
+        ],
+        "summary": "Run multi-regime spirometry segmentation, Fahlman metrics, ML inference, and curve decimation",
+        "operationId": "analyze_spirometry_api_analyze_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_analyze_spirometry_api_analyze_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/export/{session_id}": {
+      "get": {
+        "tags": [
+          "spirometry-analysis"
+        ],
+        "summary": "Export complete multi-sheet Excel spirometry and diagnostic report",
+        "operationId": "export_analysis_excel_api_export__session_id__get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Multi-sheet Excel diagnostic workbook (.xlsx).",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Session ID not found or expired."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AnalyzeResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "regime": {
+            "type": "string",
+            "enum": [
+              "captive",
+              "beached"
+            ],
+            "title": "Regime"
+          },
+          "export_url": {
+            "type": "string",
+            "title": "Export Url"
+          },
+          "kpi_summary": {
+            "$ref": "#/components/schemas/KpiSummary"
+          },
+          "session_records": {
+            "items": {
+              "$ref": "#/components/schemas/SessionRecord"
+            },
+            "type": "array",
+            "title": "Session Records"
+          },
+          "animal_records": {
+            "items": {
+              "$ref": "#/components/schemas/AnimalRecord"
+            },
+            "type": "array",
+            "title": "Animal Records"
+          },
+          "breath_records": {
+            "items": {
+              "$ref": "#/components/schemas/BreathRecord"
+            },
+            "type": "array",
+            "title": "Breath Records"
+          },
+          "curves": {
+            "items": {
+              "$ref": "#/components/schemas/BreathCurvesRecord"
+            },
+            "type": "array",
+            "title": "Curves"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "filename",
+          "regime",
+          "export_url",
+          "kpi_summary",
+          "session_records",
+          "animal_records",
+          "breath_records",
+          "curves"
+        ],
+        "title": "AnalyzeResponse",
+        "description": "Structured clinical payload returned by `POST /api/analyze`."
+      },
+      "AnimalRecord": {
+        "properties": {
+          "Animal": {
+            "type": "string",
+            "title": "Animal"
+          },
+          "Sex": {
+            "type": "string",
+            "title": "Sex"
+          },
+          "Body_mass": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Mass"
+          },
+          "Model_Used": {
+            "type": "string",
+            "title": "Model Used"
+          },
+          "submodel": {
+            "type": "string",
+            "title": "Submodel"
+          },
+          "Optimal_Threshold": {
+            "type": "number",
+            "title": "Optimal Threshold"
+          },
+          "N_Files": {
+            "type": "integer",
+            "title": "N Files"
+          },
+          "Total_Breaths": {
+            "type": "integer",
+            "title": "Total Breaths"
+          },
+          "Healthy_Breaths": {
+            "type": "integer",
+            "title": "Healthy Breaths"
+          },
+          "Sick_Breaths": {
+            "type": "integer",
+            "title": "Sick Breaths"
+          },
+          "Predicted_Health": {
+            "type": "string",
+            "enum": [
+              "Healthy",
+              "Sick"
+            ],
+            "title": "Predicted Health"
+          },
+          "Tie_Broken": {
+            "type": "boolean",
+            "title": "Tie Broken"
+          },
+          "Mixed_Sessions": {
+            "type": "boolean",
+            "title": "Mixed Sessions"
+          },
+          "Breath_Agreement": {
+            "type": "number",
+            "title": "Breath Agreement"
+          },
+          "Mean_Probability_Healthy": {
+            "type": "number",
+            "title": "Mean Probability Healthy"
+          },
+          "Mean_Probability_Sick": {
+            "type": "number",
+            "title": "Mean Probability Sick"
+          },
+          "Mean_Class_Confidence": {
+            "type": "number",
+            "title": "Mean Class Confidence"
+          },
+          "Mean_Fahlman_2025_Prob_Sick": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Fahlman 2025 Prob Sick"
+          },
+          "Fahlman_2025_Pred": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fahlman 2025 Pred"
+          },
+          "OK_QC_Breaths": {
+            "type": "integer",
+            "title": "Ok Qc Breaths"
+          },
+          "Flagged_QC_Breaths": {
+            "type": "integer",
+            "title": "Flagged Qc Breaths"
+          }
+        },
+        "type": "object",
+        "required": [
+          "Animal",
+          "Sex",
+          "Model_Used",
+          "submodel",
+          "Optimal_Threshold",
+          "N_Files",
+          "Total_Breaths",
+          "Healthy_Breaths",
+          "Sick_Breaths",
+          "Predicted_Health",
+          "Tie_Broken",
+          "Mixed_Sessions",
+          "Breath_Agreement",
+          "Mean_Probability_Healthy",
+          "Mean_Probability_Sick",
+          "Mean_Class_Confidence",
+          "OK_QC_Breaths",
+          "Flagged_QC_Breaths"
+        ],
+        "title": "AnimalRecord",
+        "description": "Per-dolphin aggregated diagnosis record including `Mixed_Sessions` alert."
+      },
+      "Body_analyze_spirometry_api_analyze_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "Spirometry workbook (.xlsx/.xls) or CSV (.csv)"
+          },
+          "regime": {
+            "type": "string",
+            "enum": [
+              "captive",
+              "beached"
+            ],
+            "title": "Regime",
+            "description": "Clinical spirometry regime ('captive' or 'beached')",
+            "default": "captive"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_analyze_spirometry_api_analyze_post"
+      },
+      "BreathCurvesRecord": {
+        "properties": {
+          "Breath_UID": {
+            "type": "string",
+            "title": "Breath Uid"
+          },
+          "Espirometria_ID": {
+            "type": "integer",
+            "title": "Espirometria Id"
+          },
+          "Respiracion_ID": {
+            "type": "integer",
+            "title": "Respiracion Id"
+          },
+          "Animal": {
+            "type": "string",
+            "title": "Animal"
+          },
+          "File": {
+            "type": "string",
+            "title": "File"
+          },
+          "Predicted_Health": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "Healthy",
+                  "Sick"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predicted Health"
+          },
+          "quality_flag": {
+            "type": "string",
+            "title": "Quality Flag",
+            "default": "OK"
+          },
+          "sampling_rate_hz": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampling Rate Hz"
+          },
+          "raw_n_points": {
+            "type": "integer",
+            "title": "Raw N Points"
+          },
+          "n_points": {
+            "type": "integer",
+            "maximum": 400.0,
+            "minimum": 0.0,
+            "title": "N Points"
+          },
+          "decimation_method": {
+            "type": "string",
+            "enum": [
+              "none",
+              "lttb_minmax_peak_preserving"
+            ],
+            "title": "Decimation Method"
+          },
+          "landmarks": {
+            "$ref": "#/components/schemas/BreathLandmarks"
+          },
+          "flow_time": {
+            "$ref": "#/components/schemas/FlowTimeCurve"
+          },
+          "volume_time": {
+            "$ref": "#/components/schemas/VolumeTimeCurve"
+          },
+          "flow_volume_loop": {
+            "$ref": "#/components/schemas/FlowVolumeLoop"
+          }
+        },
+        "type": "object",
+        "required": [
+          "Breath_UID",
+          "Espirometria_ID",
+          "Respiracion_ID",
+          "Animal",
+          "File",
+          "raw_n_points",
+          "n_points",
+          "decimation_method",
+          "landmarks",
+          "flow_time",
+          "volume_time",
+          "flow_volume_loop"
+        ],
+        "title": "BreathCurvesRecord",
+        "description": "Peak-preserving decimated curves (max 400 points) for a single respiratory cycle."
+      },
+      "BreathLandmarks": {
+        "properties": {
+          "abs_start_time_s": {
+            "type": "number",
+            "title": "Abs Start Time S"
+          },
+          "abs_end_time_s": {
+            "type": "number",
+            "title": "Abs End Time S"
+          },
+          "duration_s": {
+            "type": "number",
+            "title": "Duration S"
+          },
+          "phase_switch_time_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase Switch Time S"
+          },
+          "phase_switch_flow_ls": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase Switch Flow Ls"
+          },
+          "phase_switch_volume_l": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase Switch Volume L"
+          },
+          "pef_time_s": {
+            "type": "number",
+            "title": "Pef Time S"
+          },
+          "pef_flow_ls": {
+            "type": "number",
+            "title": "Pef Flow Ls"
+          },
+          "pef_volume_l": {
+            "type": "number",
+            "title": "Pef Volume L"
+          },
+          "pif_time_s": {
+            "type": "number",
+            "title": "Pif Time S"
+          },
+          "pif_flow_ls": {
+            "type": "number",
+            "title": "Pif Flow Ls"
+          },
+          "pif_volume_l": {
+            "type": "number",
+            "title": "Pif Volume L"
+          }
+        },
+        "type": "object",
+        "required": [
+          "abs_start_time_s",
+          "abs_end_time_s",
+          "duration_s",
+          "pef_time_s",
+          "pef_flow_ls",
+          "pef_volume_l",
+          "pif_time_s",
+          "pif_flow_ls",
+          "pif_volume_l"
+        ],
+        "title": "BreathLandmarks",
+        "description": "Exact physiological landmarks preserved from the full-resolution breath waveform."
+      },
+      "BreathRecord": {
+        "properties": {
+          "Espirometria_ID": {
+            "type": "integer",
+            "title": "Espirometria Id"
+          },
+          "File": {
+            "type": "string",
+            "title": "File"
+          },
+          "Respiracion_ID": {
+            "type": "integer",
+            "title": "Respiracion Id"
+          },
+          "Breath_UID": {
+            "type": "string",
+            "title": "Breath Uid"
+          },
+          "Animal": {
+            "type": "string",
+            "title": "Animal"
+          },
+          "Sex": {
+            "type": "string",
+            "title": "Sex"
+          },
+          "Body_mass": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Mass"
+          },
+          "Model_Used": {
+            "type": "string",
+            "title": "Model Used"
+          },
+          "submodel": {
+            "type": "string",
+            "title": "Submodel"
+          },
+          "Optimal_Threshold": {
+            "type": "number",
+            "title": "Optimal Threshold"
+          },
+          "Predicted_Health": {
+            "type": "string",
+            "enum": [
+              "Healthy",
+              "Sick"
+            ],
+            "title": "Predicted Health"
+          },
+          "Probability_Healthy": {
+            "type": "number",
+            "title": "Probability Healthy"
+          },
+          "Probability_Sick": {
+            "type": "number",
+            "title": "Probability Sick"
+          },
+          "Confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "Fahlman_2025_Prob_Sick": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fahlman 2025 Prob Sick"
+          },
+          "Fahlman_2025_Pred": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fahlman 2025 Pred"
+          },
+          "quality_flag": {
+            "type": "string",
+            "title": "Quality Flag",
+            "default": "OK"
+          },
+          "leak_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leak Ratio"
+          },
+          "clinical_warning": {
+            "type": "string",
+            "title": "Clinical Warning",
+            "default": ""
+          },
+          "PEF": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pef"
+          },
+          "PIF": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pif"
+          },
+          "VE": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ve"
+          },
+          "Vi": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vi"
+          },
+          "T75-25VE": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "T75-25Ve"
+          },
+          "Rdec-ef": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rdec-Ef"
+          },
+          "Vpif": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vpif"
+          },
+          "Tb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tb"
+          },
+          "Te": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Te"
+          },
+          "Ti": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ti"
+          },
+          "Herzios": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Herzios"
+          }
+        },
+        "type": "object",
+        "required": [
+          "Espirometria_ID",
+          "File",
+          "Respiracion_ID",
+          "Breath_UID",
+          "Animal",
+          "Sex",
+          "Model_Used",
+          "submodel",
+          "Optimal_Threshold",
+          "Predicted_Health",
+          "Probability_Healthy",
+          "Probability_Sick",
+          "Confidence"
+        ],
+        "title": "BreathRecord",
+        "description": "Per-breath classification, QC diagnostics, Fahlman 2025 index, and key spirometry metrics."
+      },
+      "FlowTimeCurve": {
+        "properties": {
+          "t_s": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "T S"
+          },
+          "flow_ls": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Flow Ls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "t_s",
+          "flow_ls"
+        ],
+        "title": "FlowTimeCurve",
+        "description": "Synchronized Flow vs. Time series (`L/s` vs. `s`, max 400 points)."
+      },
+      "FlowVolumeLoop": {
+        "properties": {
+          "volume_l": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Volume L"
+          },
+          "flow_ls": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Flow Ls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "volume_l",
+          "flow_ls"
+        ],
+        "title": "FlowVolumeLoop",
+        "description": "Synchronized Flow-Volume loop (`L` on X-axis vs. `L/s` on Y-axis, max 400 points)."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "KpiSummary": {
+        "properties": {
+          "regime": {
+            "type": "string",
+            "enum": [
+              "captive",
+              "beached"
+            ],
+            "title": "Regime"
+          },
+          "total_sessions": {
+            "type": "integer",
+            "title": "Total Sessions"
+          },
+          "healthy_sessions": {
+            "type": "integer",
+            "title": "Healthy Sessions"
+          },
+          "sick_sessions": {
+            "type": "integer",
+            "title": "Sick Sessions"
+          },
+          "total_animals": {
+            "type": "integer",
+            "title": "Total Animals"
+          },
+          "healthy_animals": {
+            "type": "integer",
+            "title": "Healthy Animals"
+          },
+          "sick_animals": {
+            "type": "integer",
+            "title": "Sick Animals"
+          },
+          "mixed_sessions_animals": {
+            "type": "integer",
+            "title": "Mixed Sessions Animals",
+            "description": "Number of animals with conflicting session-level diagnoses."
+          },
+          "total_breaths": {
+            "type": "integer",
+            "title": "Total Breaths"
+          },
+          "healthy_breaths": {
+            "type": "integer",
+            "title": "Healthy Breaths"
+          },
+          "sick_breaths": {
+            "type": "integer",
+            "title": "Sick Breaths"
+          },
+          "qc_ok_breaths": {
+            "type": "integer",
+            "title": "Qc Ok Breaths"
+          },
+          "qc_flagged_breaths": {
+            "type": "integer",
+            "title": "Qc Flagged Breaths"
+          },
+          "mask_leak_breaths": {
+            "type": "integer",
+            "title": "Mask Leak Breaths"
+          },
+          "mean_probability_healthy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Probability Healthy"
+          },
+          "mean_probability_sick": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Probability Sick"
+          },
+          "mean_fahlman_2025_prob_sick": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Fahlman 2025 Prob Sick"
+          },
+          "sampling_rates_hz": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Sampling Rates Hz"
+          },
+          "submodels_used": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Submodels Used"
+          }
+        },
+        "type": "object",
+        "required": [
+          "regime",
+          "total_sessions",
+          "healthy_sessions",
+          "sick_sessions",
+          "total_animals",
+          "healthy_animals",
+          "sick_animals",
+          "mixed_sessions_animals",
+          "total_breaths",
+          "healthy_breaths",
+          "sick_breaths",
+          "qc_ok_breaths",
+          "qc_flagged_breaths",
+          "mask_leak_breaths"
+        ],
+        "title": "KpiSummary",
+        "description": "Global clinical KPI summary across sessions, animals, and breaths."
+      },
+      "ModelValidationMetrics": {
+        "properties": {
+          "accuracy_breath_level": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accuracy Breath Level",
+            "description": "Breath-level classification accuracy on held-out validation."
+          },
+          "accuracy_animal_level": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accuracy Animal Level",
+            "description": "Animal-level aggregated classification accuracy."
+          },
+          "balanced_accuracy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balanced Accuracy"
+          },
+          "sensitivity_sick": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensitivity Sick"
+          },
+          "specificity_healthy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Specificity Healthy"
+          },
+          "roc_auc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roc Auc"
+          },
+          "tss": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tss"
+          },
+          "brier_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brier Score"
+          },
+          "optimal_threshold": {
+            "type": "number",
+            "title": "Optimal Threshold",
+            "description": "Primary probability cutoff for Sick classification."
+          },
+          "fallback_threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Threshold",
+            "description": "Fallback cutoff when body mass is unavailable (beached regime)."
+          },
+          "fahlman_2025_threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fahlman 2025 Threshold",
+            "description": "Published Fahlman et al. (2025) logistic cutoff (0.480)."
+          },
+          "default_threshold": {
+            "type": "number",
+            "title": "Default Threshold",
+            "default": 0.5
+          },
+          "n_training_animals": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Training Animals"
+          },
+          "n_test_animals": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Test Animals"
+          },
+          "n_training_breaths": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Training Breaths"
+          },
+          "n_estimators": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Estimators"
+          },
+          "analysis_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Type"
+          },
+          "cv_summary": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Cv Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "optimal_threshold"
+        ],
+        "title": "ModelValidationMetrics",
+        "description": "Validation and calibration metrics extracted from a serialized `.pkl` artifact."
+      },
+      "ModelsStatusResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status"
+          },
+          "all_loaded": {
+            "type": "boolean",
+            "title": "All Loaded"
+          },
+          "models": {
+            "$ref": "#/components/schemas/RegimeModelsMap"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "all_loaded",
+          "models"
+        ],
+        "title": "ModelsStatusResponse",
+        "description": "Response payload for `GET /api/models/status`."
+      },
+      "RegimeModelsMap": {
+        "properties": {
+          "captive": {
+            "$ref": "#/components/schemas/SingleModelStatus"
+          },
+          "beached": {
+            "$ref": "#/components/schemas/SingleModelStatus"
+          }
+        },
+        "type": "object",
+        "required": [
+          "captive",
+          "beached"
+        ],
+        "title": "RegimeModelsMap",
+        "description": "Status map covering both clinical spirometry regimes."
+      },
+      "SessionRecord": {
+        "properties": {
+          "Espirometria_ID": {
+            "type": "integer",
+            "title": "Espirometria Id"
+          },
+          "File": {
+            "type": "string",
+            "title": "File"
+          },
+          "Animal": {
+            "type": "string",
+            "title": "Animal"
+          },
+          "Model_Used": {
+            "type": "string",
+            "title": "Model Used"
+          },
+          "submodel": {
+            "type": "string",
+            "title": "Submodel"
+          },
+          "Optimal_Threshold": {
+            "type": "number",
+            "title": "Optimal Threshold"
+          },
+          "Total_Breaths": {
+            "type": "integer",
+            "title": "Total Breaths"
+          },
+          "Healthy_Breaths": {
+            "type": "integer",
+            "title": "Healthy Breaths"
+          },
+          "Sick_Breaths": {
+            "type": "integer",
+            "title": "Sick Breaths"
+          },
+          "Predicted_Health": {
+            "type": "string",
+            "enum": [
+              "Healthy",
+              "Sick"
+            ],
+            "title": "Predicted Health"
+          },
+          "Tie_Broken": {
+            "type": "boolean",
+            "title": "Tie Broken"
+          },
+          "Breath_Agreement": {
+            "type": "number",
+            "title": "Breath Agreement"
+          },
+          "Mean_Probability_Healthy": {
+            "type": "number",
+            "title": "Mean Probability Healthy"
+          },
+          "Mean_Probability_Sick": {
+            "type": "number",
+            "title": "Mean Probability Sick"
+          },
+          "Mean_Fahlman_2025_Prob_Sick": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Fahlman 2025 Prob Sick"
+          },
+          "Fahlman_2025_Pred": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fahlman 2025 Pred"
+          },
+          "OK_QC_Breaths": {
+            "type": "integer",
+            "title": "Ok Qc Breaths"
+          },
+          "Flagged_QC_Breaths": {
+            "type": "integer",
+            "title": "Flagged Qc Breaths"
+          }
+        },
+        "type": "object",
+        "required": [
+          "Espirometria_ID",
+          "File",
+          "Animal",
+          "Model_Used",
+          "submodel",
+          "Optimal_Threshold",
+          "Total_Breaths",
+          "Healthy_Breaths",
+          "Sick_Breaths",
+          "Predicted_Health",
+          "Tie_Broken",
+          "Breath_Agreement",
+          "Mean_Probability_Healthy",
+          "Mean_Probability_Sick",
+          "OK_QC_Breaths",
+          "Flagged_QC_Breaths"
+        ],
+        "title": "SessionRecord",
+        "description": "Per-session (`Espirometria_ID`) aggregated diagnosis record."
+      },
+      "SingleModelStatus": {
+        "properties": {
+          "regime": {
+            "type": "string",
+            "enum": [
+              "captive",
+              "beached"
+            ],
+            "title": "Regime"
+          },
+          "loaded": {
+            "type": "boolean",
+            "title": "Loaded"
+          },
+          "model_path": {
+            "type": "string",
+            "title": "Model Path"
+          },
+          "model_variant": {
+            "type": "string",
+            "title": "Model Variant"
+          },
+          "submodels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Submodels"
+          },
+          "n_features": {
+            "type": "integer",
+            "title": "N Features",
+            "default": 0
+          },
+          "n_selected_features": {
+            "type": "integer",
+            "title": "N Selected Features",
+            "default": 0
+          },
+          "created_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At Utc"
+          },
+          "validation_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelValidationMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "regime",
+          "loaded",
+          "model_path",
+          "model_variant"
+        ],
+        "title": "SingleModelStatus",
+        "description": "Load verification and metadata for a single spirometry regime model."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VolumeTimeCurve": {
+        "properties": {
+          "t_s": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "T S"
+          },
+          "volume_l": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Volume L"
+          }
+        },
+        "type": "object",
+        "required": [
+          "t_s",
+          "volume_l"
+        ],
+        "title": "VolumeTimeCurve",
+        "description": "Synchronized Volume vs. Time series (`L` vs. `s`, max 400 points)."
+      }
+    }
+  }
+}
