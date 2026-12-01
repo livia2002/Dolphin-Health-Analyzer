@@ -1,5 +1,11 @@
 import reflex as rx
-from app.states.state import AppState
+
+_COLOR_STYLES: dict[str, tuple[str, str]] = {
+    "blue": ("text-blue-600", "bg-blue-50"),
+    "emerald": ("text-emerald-600", "bg-emerald-50"),
+    "rose": ("text-rose-600", "bg-rose-50"),
+    "teal": ("text-teal-600", "bg-teal-50"),
+}
 
 
 def status_badge(status: str) -> rx.Component:
@@ -14,10 +20,11 @@ def status_badge(status: str) -> rx.Component:
 
 
 def stat_card(label: str, value: rx.Var, icon: str, color: str) -> rx.Component:
+    icon_cls, bg_cls = _COLOR_STYLES.get(color, ("text-slate-600", "bg-slate-50"))
     return rx.el.div(
         rx.el.div(
-            rx.icon(icon, class_name=f"h-6 w-6 text-{color}-600"),
-            class_name=f"p-3 rounded-xl bg-{color}-50 mb-4 w-fit",
+            rx.icon(icon, class_name=f"h-6 w-6 {icon_cls}"),
+            class_name=f"p-3 rounded-xl {bg_cls} mb-4 w-fit",
         ),
         rx.el.p(label, class_name="text-sm font-medium text-slate-500"),
         rx.el.h3(value, class_name="text-2xl font-bold text-slate-900"),
@@ -45,9 +52,9 @@ def upload_box(
             rx.foreach(
                 rx.selected_files(id),
                 lambda file: rx.el.div(
-                    rx.icon("file-text", class_name="h-4 w-4 text-teal-600"),
+                    rx.icon("file-spreadsheet", class_name="h-4 w-4 text-teal-600"),
                     rx.el.span(
-                        file, class_name="text-xs font-medium truncate max-w-[150px]"
+                        file, class_name="text-xs font-medium truncate max-w-[240px]"
                     ),
                     class_name="flex items-center gap-2 mt-3 p-2 bg-white border border-teal-100 rounded-lg shadow-sm",
                 ),

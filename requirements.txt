@@ -1,8 +1,13 @@
-joblib
+# Scientific & ML Engine (core/)
+numpy>=2.0,<3.0
+pandas>=2.2
+scipy>=1.14
+scikit-learn==1.8.0
+joblib>=1.4
+openpyxl>=3.1
+
+# Web UI (Reflex)
 reflex==0.8.24.post1
-openpyxl
-pdfplumber
-scikit-learn
-pandas
-numpy
-python-calamine
+
+# Testing & Validation
+pytest>=8.0

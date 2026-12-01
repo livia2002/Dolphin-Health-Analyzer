@@ -1,9 +1,10 @@
-.web
-*.db
-.states
-assets/external/
-*.py[cod]
+.venv/
+venv/
 .web/
 .states/
+.pytest_cache/
 __pycache__/
-/app/__pycache__/
+*.py[cod]
+*.db
+assets/external/
+trials/outputs/

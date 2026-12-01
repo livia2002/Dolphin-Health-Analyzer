@@ -54,13 +54,15 @@ def index() -> rx.Component:
                 ),
                 rx.el.div(
                     upload_box(
-                        id="csv_upload",
+                        id="excel_upload",
                         title="Spirometry Excel Data",
-                        subtitle="Upload dolphin spirometry measurements (.xls)",
-                        accept={ "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
-                        "application/vnd.ms-excel": [".xls"],},
+                        subtitle="Upload raw or pre-processed dolphin spirometry measurements (.xlsx, .xls)",
+                        accept={
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
+                            "application/vnd.ms-excel": [".xls"],
+                        },
                         on_click=AppState.handle_excel_upload(
-                            rx.upload_files(upload_id="csv_upload")
+                            rx.upload_files(upload_id="excel_upload")
                         ),
                     ),
                     class_name="flex flex-col gap-8 justify-center mb-16 max-w-xl mx-auto",
@@ -392,11 +394,15 @@ def index() -> rx.Component:
                                         rx.el.thead(
                                             rx.el.tr(
                                                 rx.el.th(
-                                                    "ID",
+                                                    "Breath ID",
                                                     class_name="px-6 py-4 text-left text-xs font-bold text-slate-400 uppercase tracking-wider sticky top-0 bg-slate-50",
                                                 ),
                                                 rx.el.th(
                                                     "Animal",
+                                                    class_name="px-6 py-4 text-left text-xs font-bold text-slate-400 uppercase tracking-wider sticky top-0 bg-slate-50",
+                                                ),
+                                                rx.el.th(
+                                                    "Recording",
                                                     class_name="px-6 py-4 text-left text-xs font-bold text-slate-400 uppercase tracking-wider sticky top-0 bg-slate-50",
                                                 ),
                                                 rx.el.th(
@@ -423,12 +429,16 @@ def index() -> rx.Component:
                                                 AppState.breath_results,
                                                 lambda b: rx.el.tr(
                                                     rx.el.td(
-                                                        b["Respiracion_ID"],
-                                                        class_name="px-6 py-4 text-sm font-medium text-slate-900",
+                                                        b["Breath_UID"],
+                                                        class_name="px-6 py-4 text-sm font-medium text-slate-900 whitespace-nowrap",
                                                     ),
                                                     rx.el.td(
                                                         b["Animal"],
                                                         class_name="px-6 py-4 text-sm text-slate-600",
+                                                    ),
+                                                    rx.el.td(
+                                                        b["File"],
+                                                        class_name="px-6 py-4 text-xs text-slate-500 max-w-[220px] truncate",
                                                     ),
                                                     rx.el.td(
                                                         status_badge(
@@ -469,7 +479,7 @@ def index() -> rx.Component:
                                 class_name="text-slate-400 font-medium",
                             ),
                             rx.el.p(
-                                "Upload a spirometry CSV file to begin the analysis",
+                                "Upload a spirometry Excel workbook (.xlsx / .xls) to begin the analysis",
                                 class_name="text-slate-300 text-sm",
                             ),
                             class_name="flex flex-col items-center justify-center py-20 bg-white border border-dashed border-slate-200 rounded-2xl",
