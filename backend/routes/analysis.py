@@ -13,9 +13,11 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from io import BytesIO
+import hashlib
+from io import BytesIO, StringIO
 from pathlib import Path
 import re
+import tempfile
 import threading
 from typing import Any
 import uuid
@@ -24,6 +26,17 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 import numpy as np
 import pandas as pd
+
+try:
+    import python_calamine  # type: ignore[import-untyped]  # noqa: F401
+    _HAS_CALAMINE = True
+except ImportError:  # pragma: no cover
+    _HAS_CALAMINE = False
+
+try:
+    from xlsx2csv import Xlsx2csv  # type: ignore[import-untyped]
+except ImportError:  # pragma: no cover
+    Xlsx2csv = None
 
 import core
 from core.models.inference import (
@@ -78,14 +91,21 @@ class StoredAnalysisSession:
     kpi_summary: KpiSummary
     prediction: PredictionOutput
     breath_diagnostics_df: pd.DataFrame
+    segmented_df: pd.DataFrame
     fahlman_df: pd.DataFrame
-    breath_summary_df: pd.DataFrame
-    ml_features_df: pd.DataFrame
+    breath_summary_df: pd.DataFrame | None = None
+    ml_features_df: pd.DataFrame | None = None
     excel_bytes: bytes | None = field(default=None, repr=False)
 
 
 _SESSION_LOCK = threading.Lock()
 _SESSION_STORE: OrderedDict[str, StoredAnalysisSession] = OrderedDict()
+
+_PARSE_CACHE_LOCK = threading.Lock()
+_PARSE_MEM_CACHE: OrderedDict[str, pd.DataFrame] = OrderedDict()
+_MAX_MEM_PARSED_FILES = 4
+_MAX_DISK_PARSED_FILES = 8
+_PARSE_CACHE_DIR = Path(tempfile.gettempdir()) / "dolphin_spirometry_df_cache"
 
 
 def _store_session(entry: StoredAnalysisSession) -> None:
@@ -295,15 +315,209 @@ def _inspect_single_model(regime: RegimeType) -> SingleModelStatus:
     )
 
 
-def _detect_csv_separator(first_line: str) -> str:
-    """Fast header-line delimiter detection preserving pandas C-engine speed."""
+_COMMA_DECIMAL_TOKEN_RE = re.compile(r"^[+-]?\d+,\d+(?:[eE][+-]?\d+)?$")
+
+_NUMERIC_COL_NAMES_LOWER: set[str] = {
+    "time",
+    "time2",
+    "flow",
+    "volume",
+    "body mass",
+    "body_mass",
+    "herzios",
+    "respiracion_id",
+    "espirometria_id",
+    "breath_id",
+    "resp/animal",
+    "breath_duration",
+    "n_measurements",
+    "flow_sign_changes",
+    "time_positive_flow_ratio",
+    "time_negative_flow_ratio",
+    "volume_mean",
+    "volume_std",
+    "volume_min",
+    "volume_max",
+    "volume_25",
+    "volume_75",
+    "volume_range",
+    "volume_cv",
+    "flow_mean",
+    "flow_std",
+    "flow_min",
+    "flow_max",
+    "flow_25",
+    "flow_75",
+    "flow_range",
+    "flow_cv",
+    "pif_pef_ratio",
+    "vi_ve_ratio",
+    "ti_te_ratio",
+    "respiratory_efficiency",
+    "leak_ratio",
+    *(c.lower() for c in core.FAHLMAN_METRIC_COLS),
+}
+
+
+def _detect_csv_format(head_text: str) -> tuple[str, str]:
+    """
+    Auto-detect column delimiter (`,`, `;`, `\\t`) and decimal separator (`.` vs `,`)
+    from the first lines of a CSV while preserving pandas C-engine speed.
+    """
+    lines = [ln for ln in head_text.splitlines() if ln.strip()]
+    if not lines:
+        return ",", "."
+
+    first_line = lines[0]
     counts = {sep: first_line.count(sep) for sep in (",", ";", "\t")}
     best_sep, best_count = max(counts.items(), key=lambda kv: kv[1])
-    return best_sep if best_count > 0 else ","
+    sep = best_sep if best_count > 0 else ","
+
+    decimal = "."
+    if sep != ",":
+        for sample_line in lines[1:40]:
+            for raw_tok in sample_line.split(sep):
+                tok = raw_tok.strip().strip('"').strip("'")
+                if _COMMA_DECIMAL_TOKEN_RE.match(tok):
+                    decimal = ","
+                    break
+            if decimal == ",":
+                break
+
+    return sep, decimal
+
+
+def _coerce_comma_decimal_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Universal numeric sanitizer: converts any known numeric spirometry/ML columns
+    stored as strings with European comma decimals (e.g. `'184,5'`) into `float64`.
+    """
+    mutated = False
+    out = df
+    for col in df.columns:
+        if pd.api.types.is_numeric_dtype(out[col]):
+            continue
+        col_low = str(col).strip().lower()
+        is_target_numeric = (
+            col_low in _NUMERIC_COL_NAMES_LOWER
+            or col_low.endswith("_value")
+            or col_low.endswith("_consistency")
+            or col_low.endswith("_available")
+            or col_low.endswith("_per_kg")
+        )
+        if not is_target_numeric:
+            continue
+
+        if not mutated:
+            out = df.copy()
+            mutated = True
+
+        s_raw = out[col]
+        cleaned = (
+            s_raw.astype(str)
+            .str.strip()
+            .str.replace(",", ".", regex=False)
+            .where(s_raw.notna(), other=np.nan)
+        )
+        out[col] = pd.to_numeric(cleaned, errors="coerce")
+
+    return out
+
+
+def _convert_xlsx_via_csv_stream(raw_bytes: bytes) -> pd.DataFrame:
+    """
+    Fast `.xlsx -> in-memory CSV -> pandas C-engine` preprocessor using `xlsx2csv`
+    (backed by Python's C `expat` XML parser), avoiding `openpyxl` Cell overhead on
+    multi-hundred-thousand-row workbooks.
+    """
+    if Xlsx2csv is None:
+        raise RuntimeError("xlsx2csv unavailable")
+
+    converter = Xlsx2csv(
+        BytesIO(raw_bytes),
+        outputencoding="utf-8",
+        skip_empty_lines=True,
+    )
+    sheets = getattr(converter.workbook, "sheets", []) or []
+    sheet_indices = [int(s.get("index", idx + 1)) for idx, s in enumerate(sheets)] or [1]
+
+    first_df: pd.DataFrame | None = None
+    for s_idx in sheet_indices:
+        csv_buf = StringIO()
+        converter.convert(csv_buf, sheetid=s_idx)
+        csv_text = csv_buf.getvalue()
+        if not csv_text.strip():
+            continue
+        df_cand = pd.read_csv(StringIO(csv_text), low_memory=False)
+        if df_cand.empty:
+            continue
+        if first_df is None:
+            first_df = df_cand
+        lower_cols = {str(c).strip().lower() for c in df_cand.columns}
+        if "time" in lower_cols and "flow" in lower_cols:
+            return df_cand
+        if len(sheet_indices) == 1:
+            return df_cand
+
+    if first_df is not None:
+        return first_df
+    return pd.DataFrame()
+
+
+def _get_cached_dataframe(digest: str) -> pd.DataFrame | None:
+    with _PARSE_CACHE_LOCK:
+        mem_df = _PARSE_MEM_CACHE.get(digest)
+        if mem_df is not None:
+            _PARSE_MEM_CACHE.move_to_end(digest)
+            return mem_df.copy()
+
+    cache_file = _PARSE_CACHE_DIR / f"{digest}.pkl"
+    if cache_file.exists():
+        try:
+            disk_df = pd.read_pickle(cache_file)
+            if isinstance(disk_df, pd.DataFrame) and not disk_df.empty:
+                with _PARSE_CACHE_LOCK:
+                    _PARSE_MEM_CACHE[digest] = disk_df
+                    _PARSE_MEM_CACHE.move_to_end(digest)
+                    while len(_PARSE_MEM_CACHE) > _MAX_MEM_PARSED_FILES:
+                        _PARSE_MEM_CACHE.popitem(last=False)
+                return disk_df.copy()
+        except Exception:
+            pass
+    return None
+
+
+def _save_cached_dataframe(digest: str, df: pd.DataFrame) -> None:
+    with _PARSE_CACHE_LOCK:
+        _PARSE_MEM_CACHE[digest] = df
+        _PARSE_MEM_CACHE.move_to_end(digest)
+        while len(_PARSE_MEM_CACHE) > _MAX_MEM_PARSED_FILES:
+            _PARSE_MEM_CACHE.popitem(last=False)
+
+    try:
+        _PARSE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        target = _PARSE_CACHE_DIR / f"{digest}.pkl"
+        if not target.exists():
+            df.to_pickle(target)
+            existing = sorted(
+                _PARSE_CACHE_DIR.glob("*.pkl"),
+                key=lambda p: p.stat().st_mtime,
+            )
+            while len(existing) > _MAX_DISK_PARSED_FILES:
+                oldest = existing.pop(0)
+                oldest.unlink(missing_ok=True)
+    except Exception:
+        pass
 
 
 def _read_uploaded_dataframe(filename: str, raw_bytes: bytes) -> pd.DataFrame:
-    """Parse an uploaded `.csv` or `.xlsx`/`.xls` file into a pandas DataFrame."""
+    """
+    Parse an uploaded `.csv`, `.xlsx`, or `.xls` file into a sanitized DataFrame:
+    1. SHA-256 binary cache lookup for instant repeat analyses.
+    2. Auto-detection of `;` / `,` / `\\t` delimiters and `,` / `.` decimals on CSVs.
+    3. Fast `.xlsx -> CSV` C-expat streaming conversion (`xlsx2csv`) with `openpyxl` fallback.
+    4. Universal comma-decimal coercion across all numeric spirometry columns.
+    """
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty (0 bytes).")
 
@@ -317,15 +531,20 @@ def _read_uploaded_dataframe(filename: str, raw_bytes: bytes) -> pd.DataFrame:
             ),
         )
 
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    cached = _get_cached_dataframe(digest)
+    if cached is not None:
+        return cached
+
     try:
         if suffix == ".csv":
-            head_text = raw_bytes[:8192].decode("utf-8-sig", errors="replace")
-            first_line = head_text.splitlines()[0] if head_text else ""
-            sep = _detect_csv_separator(first_line)
+            head_text = raw_bytes[:32768].decode("utf-8-sig", errors="replace")
+            sep, decimal = _detect_csv_format(head_text)
             try:
                 df = pd.read_csv(
                     BytesIO(raw_bytes),
                     sep=sep,
+                    decimal=decimal,
                     encoding="utf-8-sig",
                     low_memory=False,
                 )
@@ -333,9 +552,34 @@ def _read_uploaded_dataframe(filename: str, raw_bytes: bytes) -> pd.DataFrame:
                 df = pd.read_csv(
                     BytesIO(raw_bytes),
                     sep=sep,
+                    decimal=decimal,
                     encoding="latin-1",
                     low_memory=False,
                 )
+        elif suffix in (".xlsx", ".xls") and _HAS_CALAMINE:
+            try:
+                excel_file = pd.ExcelFile(BytesIO(raw_bytes), engine="calamine")
+                chosen_sheet: str | int = 0
+                if len(excel_file.sheet_names) > 1:
+                    for sheet_name in excel_file.sheet_names:
+                        preview = excel_file.parse(sheet_name=sheet_name, nrows=2)
+                        lower_cols = {str(c).strip().lower() for c in preview.columns}
+                        if "time" in lower_cols and "flow" in lower_cols:
+                            chosen_sheet = sheet_name
+                            break
+                df = excel_file.parse(sheet_name=chosen_sheet)
+            except Exception:
+                if suffix == ".xlsx" and Xlsx2csv is not None:
+                    df = _convert_xlsx_via_csv_stream(raw_bytes)
+                else:
+                    excel_file = pd.ExcelFile(BytesIO(raw_bytes))
+                    df = excel_file.parse(sheet_name=0)
+        elif suffix == ".xlsx" and Xlsx2csv is not None:
+            try:
+                df = _convert_xlsx_via_csv_stream(raw_bytes)
+            except Exception:
+                excel_file = pd.ExcelFile(BytesIO(raw_bytes))
+                df = excel_file.parse(sheet_name=0)
         else:
             excel_file = pd.ExcelFile(BytesIO(raw_bytes))
             chosen_sheet: str | int = 0
@@ -361,7 +605,10 @@ def _read_uploaded_dataframe(filename: str, raw_bytes: bytes) -> pd.DataFrame:
             detail=f"Uploaded file '{filename}' contains no data rows.",
         )
 
-    return df
+    df = _normalize_signal_column_aliases(df)
+    df = _coerce_comma_decimal_columns(df)
+    _save_cached_dataframe(digest, df)
+    return df.copy()
 
 
 def _normalize_signal_column_aliases(df: pd.DataFrame) -> pd.DataFrame:
@@ -991,6 +1238,20 @@ def _build_excel_workbook_bytes(session: StoredAnalysisSession) -> bytes:
         )
     kpi_df = pd.DataFrame(meta_rows)
 
+    if session.breath_summary_df is None:
+        session.breath_summary_df = (
+            core.build_breath_summary(session.segmented_df)
+            if not session.segmented_df.empty
+            and "breath_id" in session.segmented_df.columns
+            else pd.DataFrame()
+        )
+    if session.ml_features_df is None:
+        session.ml_features_df = (
+            core.extract_ml_breath_features(session.fahlman_df)
+            if not session.fahlman_df.empty
+            else pd.DataFrame()
+        )
+
     buf = BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         kpi_df.to_excel(writer, sheet_name="Summary_KPI", index=False)
@@ -1076,8 +1337,7 @@ def analyze_spirometry(
 
     filename = _clean_str(file.filename, default="upload.csv")
     raw_bytes = file.file.read()
-    df_raw = _read_uploaded_dataframe(filename, raw_bytes)
-    df_input = _normalize_signal_column_aliases(df_raw)
+    df_input = _read_uploaded_dataframe(filename, raw_bytes)
 
     warnings_list: list[str] = []
     has_signal_cols = "Time" in df_input.columns and "flow" in df_input.columns
@@ -1089,28 +1349,39 @@ def analyze_spirometry(
 
     try:
         if has_signal_cols:
-            prediction = predict_spirometry(df_input, regime=regime)
             if has_precomputed_fahlman:
                 fahlman_df = core.prepare_breath_data(df_input)
                 segmented_df = fahlman_df
-            else:
-                if regime == "beached":
-                    segmented_df = core.segment_beached_workbook(df_input)
-                    fahlman_df = (
-                        core.build_fahlman_sheet(
-                            segmented_df, config=core.BEACHED_FAHLMAN_CONFIG
-                        )
-                        if not segmented_df.empty
-                        else pd.DataFrame()
+                prediction = (
+                    predict_spirometry(fahlman_df, regime=regime)
+                    if regime == "captive"
+                    else predict_spirometry(df_input, regime=regime)
+                )
+            elif regime == "captive":
+                segmented_df = core.segment_captive_workbook(df_input)
+                fahlman_df = (
+                    core.build_fahlman_sheet(segmented_df)
+                    if not segmented_df.empty
+                    else pd.DataFrame()
+                )
+                if fahlman_df.empty:
+                    empty_df = pd.DataFrame()
+                    prediction = PredictionOutput(empty_df, empty_df, [], [])
+                    warnings_list.append(
+                        "No valid respiratory cycles met physiological detection thresholds."
                     )
                 else:
-                    segmented_df = core.segment_captive_workbook(df_input)
-                    fahlman_df = (
-                        core.build_fahlman_sheet(segmented_df)
-                        if not segmented_df.empty
-                        else pd.DataFrame()
+                    prediction = predict_spirometry(fahlman_df, regime="captive")
+            else:
+                prediction = predict_spirometry(df_input, regime="beached")
+                segmented_df = core.segment_beached_workbook(df_input)
+                fahlman_df = (
+                    core.build_fahlman_sheet(
+                        segmented_df, config=core.BEACHED_FAHLMAN_CONFIG
                     )
-
+                    if not segmented_df.empty
+                    else pd.DataFrame()
+                )
                 if prediction.breath_df.empty:
                     warnings_list.append(
                         "No valid respiratory cycles met physiological detection thresholds."
@@ -1129,17 +1400,6 @@ def analyze_spirometry(
             status_code=422,
             detail=f"Unable to analyze spirometry input '{filename}': {exc}",
         ) from exc
-
-    breath_summary_df = (
-        core.build_breath_summary(segmented_df)
-        if not segmented_df.empty and "breath_id" in segmented_df.columns
-        else pd.DataFrame()
-    )
-    ml_features_df = (
-        core.extract_ml_breath_features(fahlman_df)
-        if not fahlman_df.empty
-        else pd.DataFrame()
-    )
 
     (
         session_records,
@@ -1171,9 +1431,8 @@ def analyze_spirometry(
             kpi_summary=kpi_summary,
             prediction=prediction,
             breath_diagnostics_df=breath_diag_df,
+            segmented_df=segmented_df,
             fahlman_df=fahlman_df,
-            breath_summary_df=breath_summary_df,
-            ml_features_df=ml_features_df,
         )
     )
 

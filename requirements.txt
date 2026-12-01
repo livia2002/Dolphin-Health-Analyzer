@@ -5,9 +5,14 @@ scipy>=1.14
 scikit-learn==1.8.0
 joblib>=1.4
 openpyxl>=3.1
+python-calamine>=0.3
+xlsx2csv>=0.8
 
-# Web UI (Reflex)
-reflex==0.8.24.post1
+# Web API (FastAPI)
+fastapi>=0.115
+uvicorn[standard]>=0.34
+python-multipart>=0.0.18
 
 # Testing & Validation
 pytest>=8.0
+httpx>=0.27

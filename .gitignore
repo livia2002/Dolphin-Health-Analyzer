@@ -1,3 +1,5 @@
+.states
+.web
 .venv/
 venv/
 .web/
@@ -11,3 +13,8 @@ trials/outputs/
 plan.md
 .cursor/
 trials/
+uploaded_files/
+
+# Keep the production React build available for FastAPI StaticFiles
+!frontend/dist/
+!frontend/dist/**
