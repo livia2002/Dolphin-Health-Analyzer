@@ -15,6 +15,4 @@ plan.md
 trials/
 uploaded_files/
 
-# Keep the production React build available for FastAPI StaticFiles
-!frontend/dist/
-!frontend/dist/**
+frontend/dist/
